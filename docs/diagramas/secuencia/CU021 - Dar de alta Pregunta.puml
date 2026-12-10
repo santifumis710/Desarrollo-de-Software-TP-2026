@@ -1,0 +1,81 @@
+@startuml CU021_DarDeAltaPregunta
+title CU021 - Dar de alta Pregunta
+skinparam shadowing false
+skinparam sequenceMessageAlign left
+
+actor Consultor
+boundary ":NuevaPreguntaPage\n+ PreguntaForm" as FORM
+control ":PreguntaController" as CTRL
+control ":PreguntaService" as SRV
+participant ":Validador" as VAL
+database ":FactorDao" as FDAO
+database ":OpcionRespuestaDao" as ODAO
+database ":PreguntaDao" as PDAO
+participant "preg:Pregunta" as PREG
+
+== Apertura del formulario (paso 1) ==
+Consultor -> FORM : Presiona "+ Nueva pregunta"
+activate FORM
+FORM -> CTRL : GET /api/competencias
+FORM -> CTRL : GET /api/opciones-respuesta
+note right of CTRL : Lo atienden CompetenciaController y\nOpcionRespuestaController con sus services
+FORM --> Consultor : Formulario: Competencia, Factor, Nombre,\nPregunta, Descripción y Opción de respuesta
+
+opt Selecciona una competencia
+  Consultor -> FORM : Selecciona competencia
+  FORM -> CTRL : GET /api/competencias/{id}/factores
+  FORM --> Consultor : Carga todos los factores de la competencia
+end
+opt Selecciona una opción de respuesta
+  Consultor -> FORM : Selecciona opción de respuesta
+  FORM --> Consultor : Grilla de ítems (Orden y Descripción de solo\nlectura, Ponderación editable)
+end
+
+== Alta (pasos 2 y 3) ==
+Consultor -> FORM : Completa los datos y presiona "Dar de alta"
+FORM -> FORM : valida obligatorios y suma de ponderaciones
+FORM -> CTRL : POST /api/preguntas (PreguntaRequest)
+activate CTRL
+CTRL -> SRV : crear(request)
+activate SRV
+SRV -> SRV : normalizar(request) (mayúsculas)
+SRV -> VAL : obligatorio(...) / largoMaximo(...)
+note right of VAL : [2.A] campos obligatorios\n[2.B] longitudes máximas
+SRV -> FDAO : findById(idFactor)
+FDAO --> SRV : Optional<Factor>
+SRV -> ODAO : findById(idOpcionRespuesta)
+ODAO --> SRV : Optional<OpcionDeRespuesta>
+SRV -> SRV : validarOpcionYPonderaciones()
+note right of SRV : Ponderaciones 0 o positivas\ny que sumen 10 puntos
+SRV -> VAL : validar()
+
+alt Hay errores de validación
+  VAL --> SRV : ValidacionException(errores)
+  SRV --> CTRL : ValidacionException
+  CTRL --> FORM : 400 Bad Request\n{message, errores[]}
+  note right of CTRL : Lo traduce GlobalExceptionHandler
+  FORM --> Consultor : Muestra TODOS los errores juntos\ny vuelve al paso 2
+else Datos válidos
+  SRV -> PDAO : findByFactorIdAndActivoTrue(idFactor)
+  PDAO --> SRV : preguntas del factor
+  SRV -> SRV : verificarDuplicados(nombre, enunciado)
+  alt [2.C] Nombre o pregunta repetidos en el factor
+    SRV --> CTRL : ConflictoException
+    CTRL --> FORM : 409 Conflict {message, errores[]}
+    FORM --> Consultor : "Ya existe una pregunta con ese nombre / enunciado..."
+  else No hay duplicados
+    SRV -> PREG ** : Pregunta.builder()...build()
+    SRV -> PREG : asignarPonderaciones(valoresPorItem)
+    note right of PREG : Crea un PonderacionItem\npor cada ítem de la opción
+    SRV -> PDAO : save(preg)
+    PDAO --> SRV : preg (persistida, en cascada\ncon sus ponderaciones)
+    SRV --> CTRL : PreguntaResponse
+    deactivate SRV
+    CTRL --> FORM : 201 Created (PreguntaResponse)
+    deactivate CTRL
+    FORM --> Consultor : Vuelve a Gestionar Preguntas con el aviso\n"La pregunta <nombre> se dio de alta correctamente"
+  end
+end
+deactivate FORM
+
+@enduml

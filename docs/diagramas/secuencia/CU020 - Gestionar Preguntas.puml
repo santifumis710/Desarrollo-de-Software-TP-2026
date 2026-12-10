@@ -1,0 +1,67 @@
+@startuml CU020_GestionarPreguntas
+title CU020 - Gestionar Preguntas
+skinparam shadowing false
+skinparam sequenceMessageAlign left
+
+actor Consultor
+boundary ":PreguntasPage\n(app/(consultor)/preguntas)" as PANT
+control ":PreguntaController" as CTRL
+control ":PreguntaService" as SRV
+database ":PreguntaDao" as DAO
+
+Consultor -> PANT : Selecciona "Preguntas" en el menú
+activate PANT
+PANT -> CTRL : GET /api/competencias
+note right : Carga el combo de competencias\n(CompetenciaController -> CompetenciaService)
+PANT --> Consultor : Muestra la búsqueda\n(Competencia, Factor y Nombre)
+
+opt Selecciona una competencia
+  Consultor -> PANT : Selecciona competencia
+  PANT -> CTRL : GET /api/competencias/{id}/factores
+  PANT --> Consultor : Carga el combo de factores
+end
+
+alt Presiona "Buscar" sin ningún criterio
+  Consultor -> PANT : Presiona "Buscar"
+  PANT -> PANT : validar criterios
+  PANT --> Consultor : "Debe ingresar al menos uno\nde los criterios de búsqueda"
+else Ingresa al menos un criterio y presiona "Buscar"
+  Consultor -> PANT : Ingresa criterios y presiona "Buscar"
+  PANT -> CTRL : GET /api/preguntas?idCompetencia&idFactor&nombre
+  activate CTRL
+  CTRL -> SRV : buscar(idCompetencia, idFactor, nombre)
+  activate SRV
+  SRV -> SRV : valida que haya al menos un criterio
+  SRV -> DAO : buscarPorCriterios(idCompetencia, idFactor, NOMBRE)
+  activate DAO
+  DAO --> SRV : List<Pregunta>
+  deactivate DAO
+  note right of DAO
+    Una sola consulta JPQL: los ids en null
+    no filtran y el nombre se busca con
+    criterio "contiene" (en mayúsculas).
+  end note
+  SRV --> CTRL : List<PreguntaResumenResponse>
+  deactivate SRV
+  CTRL --> PANT : 200 OK (JSON)
+  deactivate CTRL
+  alt Lista vacía
+    PANT --> Consultor : "No se encontraron preguntas\ncon los criterios ingresados"
+  else Hay preguntas
+    PANT --> Consultor : Grilla con Competencia, Factor y Nombre\n+ botones "Modificar" y "Eliminar"
+  end
+end
+
+alt Presiona "+ Nueva pregunta"
+  Consultor -> PANT : Presiona "+ Nueva pregunta"
+  ref over PANT, DAO : CU021 - Dar de alta Pregunta
+else Presiona "Modificar"
+  Consultor -> PANT : Presiona "Modificar" en una fila
+  ref over PANT, DAO : CU022 - Modificar Pregunta
+else Presiona "Eliminar"
+  Consultor -> PANT : Presiona "Eliminar" en una fila
+  ref over PANT, DAO : CU023 - Dar de baja Pregunta
+end
+deactivate PANT
+
+@enduml

@@ -1,0 +1,82 @@
+@startuml CU028_EmitirOrdenDeMerito
+title CU028 - Emitir Orden de Mérito
+skinparam shadowing false
+skinparam sequenceMessageAlign left
+
+actor Consultor
+boundary ":OrdenMeritoPage\n(app/(consultor)/orden-merito)" as PANT
+control ":OrdenMeritoController" as CTRL
+control ":OrdenMeritoService" as SRV
+database ":PuestoDao" as PDAO
+database ":EvaluacionDao" as EDAO
+participant "om:OrdenMerito" as OM
+
+== Búsqueda del puesto (pasos 1 a 5) ==
+Consultor -> PANT : Selecciona "Orden de mérito"
+activate PANT
+Consultor -> PANT : Ingresa código, nombre y/o empresa\ny presiona "Buscar"
+PANT -> CTRL : GET /api/orden-merito/puestos?codigo&nombre&empresa
+activate CTRL
+CTRL -> SRV : buscarPuestos(codigo, nombre, empresa)
+activate SRV
+SRV -> SRV : valida que haya al menos un criterio
+SRV -> PDAO : buscar(codigo, nombre, empresa)
+PDAO --> SRV : List<Puesto>
+loop por cada puesto
+  SRV -> EDAO : findByPuestoIdOrderByFechaCreacionDesc(idPuesto)
+  note right of EDAO : Para informar candidatos y\ncuestionarios completos
+end
+SRV --> CTRL : List<PuestoEvaluadoResponse>
+deactivate SRV
+CTRL --> PANT : 200 OK
+deactivate CTRL
+PANT --> Consultor : Grilla de puestos
+
+== Evaluaciones del puesto (paso 6) ==
+Consultor -> PANT : Selecciona un puesto
+PANT -> CTRL : GET /api/orden-merito/puestos/{idPuesto}/evaluaciones
+activate CTRL
+CTRL -> SRV : listarEvaluaciones(idPuesto)
+activate SRV
+SRV -> PDAO : findById(idPuesto)
+SRV -> EDAO : findByPuestoIdOrderByFechaCreacionDesc(idPuesto)
+alt [6.A] El puesto no posee evaluaciones
+  SRV --> CTRL : ConflictoException
+  CTRL --> PANT : 409 {message}
+  PANT --> Consultor : "El puesto no posee evaluaciones"
+else Tiene evaluaciones
+  SRV --> CTRL : List<EvaluacionResponse>
+  deactivate SRV
+  CTRL --> PANT : 200 OK
+  deactivate CTRL
+  PANT --> Consultor : Lista de evaluaciones (o TODAS)
+end
+
+== Emisión (pasos 7 a 9) ==
+Consultor -> PANT : Elige las evaluaciones y presiona "Emitir"
+PANT -> CTRL : GET /api/orden-merito/puestos/{idPuesto}?evaluaciones=...
+activate CTRL
+CTRL -> SRV : emitir(idPuesto, idsEvaluaciones)
+activate SRV
+SRV -> PDAO : findById(idPuesto)
+SRV -> EDAO : findByPuestoIdOrderByFechaCreacionDesc(idPuesto)
+SRV -> OM ** : new OrdenMerito(puesto, evaluacionesSeleccionadas)
+note right of OM
+  - Completos que alcanzan las ponderaciones
+    mínimas del puesto, por puntaje descendente
+  - Completos que no las alcanzan
+  - Resto agrupado por estado (Incompleto,
+    Sin contestar, En proceso, Activo)
+end note
+SRV --> CTRL : OrdenMeritoResponse
+deactivate SRV
+CTRL --> PANT : 200 OK
+deactivate CTRL
+PANT --> Consultor : Muestra el reporte
+opt Presiona "Imprimir"
+  Consultor -> PANT : Presiona "Imprimir"
+  PANT --> Consultor : Impresión del navegador (window.print)
+end
+deactivate PANT
+
+@enduml

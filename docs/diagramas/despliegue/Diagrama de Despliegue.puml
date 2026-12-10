@@ -1,0 +1,56 @@
+@startuml DiagramaDespliegue
+!pragma layout smetana
+title Capit@l Humano - Diagrama de despliegue (ejecución local)
+left to right direction
+skinparam defaultFontSize 12
+skinparam shadowing false
+skinparam node {
+    BackgroundColor #FFFFFF
+    BorderColor #1F3864
+    FontStyle bold
+}
+skinparam node<<executionEnvironment>> {
+    BackgroundColor #EBF5FB
+    BorderColor #4A7EBB
+}
+skinparam artifact {
+    BackgroundColor #FFF5EB
+    BorderColor #D9822B
+}
+
+node "PC del Consultor / Candidato" <<device>> as PC {
+  node "Navegador web" <<executionEnvironment>> as NAV
+}
+
+node "Servidor frontend" <<device>> as SFRONT {
+  node "Node.js 20.9+" <<executionEnvironment>> as NODE {
+    artifact "frontend (Next.js 16)\npuerto 3000" as NEXT
+    artifact ".env.local\n(NEXT_PUBLIC_API_URL)" as ENV
+  }
+}
+
+node "Servidor de aplicaciones" <<device>> as SAPP {
+  node "JVM (Java 25)" <<executionEnvironment>> as JVM {
+    artifact "capitalhumano.jar\n(Spring Boot, Tomcat embebido)\npuerto 8080" as JAR
+    artifact "application.properties" as PROPS
+  }
+}
+
+node "Servidor de BD" <<device>> as SBD {
+  node "PostgreSQL 14+" <<executionEnvironment>> as PG {
+    artifact "schema.sql + data.sql\n(base capital_humano)" as SQL
+  }
+}
+
+note bottom of SAPP
+  El LDAP de la organización se simula
+  (LdapSimulado). Los candidatos se importan
+  desde un archivo CSV (CU006) y las claves se
+  exportan en Excel (CU025).
+end note
+
+NAV -- NEXT : <<HTTP>>\npáginas
+NAV -- JAR : <<HTTP / JSON>>\nAPI REST /api/**
+JAR -- PG : <<JDBC>>\nSpring Data JPA
+
+@enduml

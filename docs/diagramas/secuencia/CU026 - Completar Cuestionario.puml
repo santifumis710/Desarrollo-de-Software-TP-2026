@@ -1,0 +1,116 @@
+@startuml CU026_CompletarCuestionario
+title CU026 - Completar Cuestionario (con patrón State)
+skinparam shadowing false
+skinparam sequenceMessageAlign left
+
+actor Candidato
+boundary ":CuestionarioPage\n(app/cuestionario)" as PANT
+control ":CuestionarioController" as CTRL
+control ":CuestionarioService" as SRV
+database ":CuestionarioDao" as DAO
+participant "c:Cuestionario" as CUES
+participant "estado:EstadoCuestionario" as EST
+
+note over Candidato, PANT
+  Precondición: el candidato ingresó con su
+  documento y clave (CU001, estrategia
+  AutenticacionCandidato). Cada request lleva
+  el token; SesionInterceptor deja la Sesion
+  con el idCuestionario.
+end note
+
+== Ingreso (pasos 1 y 2) ==
+Candidato -> PANT : Ingresa al cuestionario
+activate PANT
+PANT -> CTRL : POST /api/cuestionario/ingreso
+activate CTRL
+CTRL -> SRV : ingresar(sesion.idCuestionario)
+activate SRV
+SRV -> DAO : findById(idCuestionario)
+DAO --> SRV : c
+SRV -> CUES : estaVigente()
+CUES -> EST : esVigente()
+alt El cuestionario ya terminó (Completo, Incompleto o Sin contestar)
+  SRV --> CTRL : estado + "no puede completarse"
+  CTRL --> PANT : 200 OK
+  PANT --> Candidato : Informa el estado y no deja continuar
+else Activo o En proceso
+  SRV -> CUES : registrarAcceso(ahora)
+  SRV -> CUES : verificarVencimiento(ahora, diasMaxActivo)
+  CUES -> EST : verificarVencimiento(c, ahora, diasMaxActivo)
+  note right of EST
+    [1.A] Activo: más de N días sin ingresar -> Sin contestar
+    [1.B] En proceso: superó el tiempo máximo o
+    los accesos permitidos -> Incompleto
+  end note
+  SRV -> DAO : save(c)
+  SRV --> CTRL : EstadoCuestionarioResponse
+  deactivate SRV
+  CTRL --> PANT : 200 OK
+  deactivate CTRL
+end
+
+alt Estado ACTIVO (primer ingreso)
+  PANT --> Candidato : Muestra las instrucciones
+  Candidato -> PANT : Presiona "Comenzar"
+  PANT -> CTRL : POST /api/cuestionario/iniciar
+  activate CTRL
+  CTRL -> SRV : iniciar(idCuestionario)
+  activate SRV
+  SRV -> SRV : elige al azar 2 preguntas por factor\nde cada competencia del puesto y las mezcla
+  SRV -> CUES : iniciar(preguntas, preguntasPorBloque, ahora)
+  CUES -> EST : iniciar(c, ahora)
+  note right of EST : EstadoActivo: fechaInicio = ahora\ny cambiarEstado(EN_PROCESO)
+  CUES -> CUES : crea las PreguntaCuestionario\nagrupadas en bloques
+  SRV -> DAO : save(c)
+  SRV --> CTRL : EstadoCuestionarioResponse
+  deactivate SRV
+  CTRL --> PANT : 200 OK
+  deactivate CTRL
+end
+
+== Bloques de preguntas (pasos 4 a 8) ==
+loop mientras queden bloques sin responder
+  PANT -> CTRL : GET /api/cuestionario/bloque
+  CTRL -> SRV : obtenerBloqueActual(idCuestionario)
+  SRV -> CUES : getPrimerBloqueSinResponder()
+  SRV --> CTRL : BloqueResponse
+  CTRL --> PANT : 200 OK
+  PANT --> Candidato : Muestra las preguntas del bloque\ncon sus opciones de respuesta
+  Candidato -> PANT : Responde y presiona "Siguiente"
+  PANT -> CTRL : POST /api/cuestionario/bloque (respuestas)
+  activate CTRL
+  CTRL -> SRV : responderBloque(idCuestionario, request)
+  activate SRV
+  SRV -> CUES : verificarVencimiento(ahora, diasMaxActivo)
+  alt Se venció el tiempo mientras respondía
+    SRV -> DAO : save(c)
+    SRV --> CTRL : estado INCOMPLETO + mensaje
+    CTRL --> PANT : 200 OK
+    PANT --> Candidato : "El tiempo para completar el cuestionario finalizó"
+  else [6.A] Faltan preguntas por responder
+    SRV --> CTRL : ValidacionException
+    CTRL --> PANT : 400 {message}
+    PANT --> Candidato : Marca las preguntas sin responder
+  else Bloque completo
+    SRV -> CUES : responder(respuestas)
+    CUES -> EST : responder(c)
+    alt Era el último bloque
+      SRV -> CUES : finalizar(ahora)
+      CUES -> EST : finalizar(c, ahora)
+      note right of EST : EstadoEnProceso: fechaFin = ahora\ny cambiarEstado(COMPLETO)
+      CUES -> CUES : calcularResultados()
+      note right of CUES : ResultadoCompetencia y\nResultadoFactor por cada\ncompetencia evaluada
+    end
+    SRV -> DAO : save(c)
+    SRV --> CTRL : EstadoCuestionarioResponse
+    deactivate SRV
+    CTRL --> PANT : 200 OK
+    deactivate CTRL
+  end
+end
+
+PANT --> Candidato : "El cuestionario se completó correctamente"
+deactivate PANT
+
+@enduml
